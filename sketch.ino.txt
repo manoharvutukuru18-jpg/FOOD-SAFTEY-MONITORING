@@ -1,0 +1,274 @@
+
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <DHT.h>
+
+// -------- PIN CONNECTIONS --------
+
+#define MQ135_PIN 34
+#define MQ137_PIN 35
+#define MQ136_PIN 32
+
+#define DHT_PIN 15
+#define DHT_TYPE DHT22
+
+#define RED_LED 25
+#define YELLOW_LED 26
+#define GREEN_LED 27
+
+#define BUZZER_PIN 18
+#define BUTTON_PIN 13
+
+// -------- OLED --------
+
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
+
+// -------- DHT22 --------
+
+DHT dht(DHT_PIN, DHT_TYPE);
+
+// -------- VARIABLES --------
+
+int mq135 = 0;
+int mq137 = 0;
+int mq136 = 0;
+
+int raw135 = 0;
+int raw137 = 0;
+int raw136 = 0;
+
+float temperature = 0;
+float humidity = 0;
+
+String statusText = "STARTING";
+
+bool buzzerMuted = false;
+bool previousButton = HIGH;
+
+// -------- READ GAS SENSOR --------
+
+int readGas(int pin, int &raw) {
+
+  raw = analogRead(pin);
+
+  // Custom chip output: 0.1V to 3.1V
+  float voltage = raw * (3.3 / 4095.0);
+
+  int response = (int)(((voltage - 0.1) / 3.0) * 100.0);
+
+  return constrain(response, 0, 100);
+}
+
+// -------- LED CONTROL --------
+
+void updateLEDs(int red, int yellow, int green) {
+
+  digitalWrite(RED_LED, red);
+  digitalWrite(YELLOW_LED, yellow);
+  digitalWrite(GREEN_LED, green);
+}
+
+// -------- BUTTON --------
+
+void checkButton() {
+
+  bool currentButton = digitalRead(BUTTON_PIN);
+
+  if (previousButton == HIGH && currentButton == LOW) {
+    buzzerMuted = !buzzerMuted;
+    delay(200);
+  }
+
+  previousButton = currentButton;
+}
+
+// -------- FOOD RESPONSE EVALUATION --------
+
+void checkFoodResponse() {
+
+  int highestResponse = max(mq135, max(mq137, mq136));
+
+  if (highestResponse >= 60) {
+
+    statusText = "ELEVATED RESPONSE";
+
+    updateLEDs(HIGH, LOW, LOW);
+
+    if (!buzzerMuted) {
+      tone(BUZZER_PIN, 2000);
+    } else {
+      noTone(BUZZER_PIN);
+    }
+
+  }
+
+  else if (highestResponse >= 30) {
+
+    statusText = "CHECK SAMPLE";
+
+    updateLEDs(LOW, HIGH, LOW);
+    noTone(BUZZER_PIN);
+
+  }
+
+  else {
+
+    statusText = "LOW GAS RESPONSE";
+
+    updateLEDs(LOW, LOW, HIGH);
+    noTone(BUZZER_PIN);
+
+  }
+}
+
+// -------- OLED DISPLAY --------
+
+void showDisplay() {
+
+  display.clearDisplay();
+  display.setTextColor(SSD1306_WHITE);
+  display.setTextSize(1);
+
+  display.setCursor(0, 0);
+  display.println("COOKED FOOD MONITOR");
+  display.println("--------------------");
+
+  display.print("MQ135: ");
+  display.print(mq135);
+  display.println("%");
+
+  display.print("MQ137: ");
+  display.print(mq137);
+  display.println("%");
+
+  display.print("MQ136: ");
+  display.print(mq136);
+  display.println("%");
+
+  display.print("Temp: ");
+  display.print(temperature, 1);
+  display.println(" C");
+
+  display.print("Humidity: ");
+  display.print(humidity, 1);
+  display.println("%");
+
+  display.println("--------------------");
+  display.println(statusText);
+
+  display.display();
+}
+
+// -------- SERIAL MONITOR --------
+
+void showSerial() {
+
+  Serial.println("\n----------------------");
+
+  Serial.print("MQ135 raw: ");
+  Serial.print(raw135);
+  Serial.print(" | Response: ");
+  Serial.print(mq135);
+  Serial.println("%");
+
+  Serial.print("MQ137 raw: ");
+  Serial.print(raw137);
+  Serial.print(" | Response: ");
+  Serial.print(mq137);
+  Serial.println("%");
+
+  Serial.print("MQ136 raw: ");
+  Serial.print(raw136);
+  Serial.print(" | Response: ");
+  Serial.print(mq136);
+  Serial.println("%");
+
+  Serial.print("Temperature: ");
+  Serial.println(temperature);
+
+  Serial.print("Humidity: ");
+  Serial.println(humidity);
+
+  Serial.print("Status: ");
+  Serial.println(statusText);
+}
+
+// -------- SETUP --------
+
+void setup() {
+
+  Serial.begin(115200);
+
+  analogReadResolution(12);
+
+  pinMode(RED_LED, OUTPUT);
+  pinMode(YELLOW_LED, OUTPUT);
+  pinMode(GREEN_LED, OUTPUT);
+
+  pinMode(BUZZER_PIN, OUTPUT);
+  pinMode(BUTTON_PIN, INPUT_PULLUP);
+
+  dht.begin();
+
+  Wire.begin(21, 22);
+
+  if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
+    Serial.println("OLED NOT FOUND");
+    while (true) {
+      delay(100);
+    }
+  }
+
+  updateLEDs(LOW, LOW, LOW);
+
+  display.clearDisplay();
+  display.setTextColor(SSD1306_WHITE);
+  display.setTextSize(1);
+  display.setCursor(15, 20);
+  display.println("FOOD MONITOR");
+  display.setCursor(20, 35);
+  display.println("INITIALIZING...");
+  display.display();
+
+  delay(1500);
+}
+
+// -------- MAIN LOOP --------
+
+void loop() {
+
+  // Read all three custom gas sensors
+
+  mq135 = readGas(MQ135_PIN, raw135);
+  mq137 = readGas(MQ137_PIN, raw137);
+  mq136 = readGas(MQ136_PIN, raw136);
+
+  // Read DHT22
+
+  float t = dht.readTemperature();
+  float h = dht.readHumidity();
+
+  if (!isnan(t)) {
+    temperature = t;
+  }
+
+  if (!isnan(h)) {
+    humidity = h;
+  }
+
+  // Check button and update status
+
+  checkButton();
+  checkFoodResponse();
+
+  // Update OLED and serial monitor
+
+  showDisplay();
+  showSerial();
+
+  delay(300);
+}

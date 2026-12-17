@@ -1,0 +1,60 @@
+mq136.chip.json:
+{
+  "name": "MQ-136 Hydrogen Sulphide Sensor",
+  "author": "Food Safety Project",
+  "pins": ["VCC", "GND", "AOUT"],
+  "controls": [
+    {
+      "id": "gasResponse",
+      "label": "H2S Response (%)",
+      "type": "range",
+      "min": 0,
+      "max": 100,
+      "step": 1
+    }
+  ]
+}
+
+mq136.chip.c:
+// Wokwi Custom Chip - For docs and examples see:
+// https://docs.wokwi.com/chips-api/getting-started
+//
+// SPDX-License-Identifier: MIT
+// Copyright 2023 Manohar Vutukuru
+
+
+#include "wokwi-api.h"
+
+typedef struct {
+  pin_t output;
+  uint32_t response;
+} chip_state_t;
+
+static chip_state_t chip;
+
+void chip_timer_event(void *user_data) {
+  chip_state_t *state = (chip_state_t *)user_data;
+
+  float level = attr_read_float(state->response);
+
+  // Convert simulated response (0-100%)
+  // into an analog output (0.1-3.1V).
+  float voltage = 0.1f + (level / 100.0f) * 3.0f;
+
+  pin_dac_write(state->output, voltage);
+}
+
+void chip_init(void) {
+  chip.output = pin_init("AOUT", ANALOG);
+
+  chip.response = attr_init_float("gasResponse", 0.0f);
+
+  const timer_config_t config = {
+    .callback = chip_timer_event,
+    .user_data = &chip
+  };
+
+  timer_t timer = timer_init(&config);
+
+  timer_start(timer, 10000, true);
+}
